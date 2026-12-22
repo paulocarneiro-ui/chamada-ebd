@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Painel da chamada · Estudo para Professores</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1c2747">
+  <link rel="icon" href="assets/img/icone.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,400..900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Atkinson+Hyperlegible+Mono:wght@400;700&display=swap">
+  <link rel="stylesheet" href="assets/css/estilo.css">
+</head>
+<body class="pg-painel">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <filter id="tinta-carimbo" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="1" seed="4" result="fino"/>
+      <feDisplacementMap in="SourceGraphic" in2="fino" scale="1.6" xChannelSelector="R" yChannelSelector="G" result="borda"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".32" numOctaves="2" seed="9" result="manchas"/>
+      <feColorMatrix in="manchas" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -3.2 2.75" result="falhas"/>
+      <feComposite in="borda" in2="falhas" operator="in"/>
+    </filter>
+  </svg>
+
+  <div id="faixa-demo" class="faixa-demo" hidden>
+    <strong>Modo demonstração</strong>
+    <span>Dados de exemplo, guardados só neste navegador.</span>
+    <button type="button" id="reiniciar-demo">Recomeçar com os dados de exemplo</button>
+  </div>
+
+  <div id="raiz"><p class="carregando">Carregando…</p></div>
+
+  <div class="avisos" id="avisos" role="status" aria-live="polite"></div>
+  <div class="dica-flutuante" id="dica" role="tooltip" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/util.js"></script>
+  <script src="assets/js/catalogo-padrao.js"></script>
+  <script src="assets/js/dados.js"></script>
+  <script src="assets/js/painel.js"></script>
+</body>
+</html>
