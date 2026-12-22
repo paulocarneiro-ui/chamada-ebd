@@ -232,6 +232,16 @@ create policy presencas_alterar on public.presencas for update to authenticated 
 drop policy if exists presencas_excluir on public.presencas;
 create policy presencas_excluir on public.presencas for delete to authenticated using (public.eh_equipe());
 
+-- Permissões de acesso às tabelas pela API.
+-- Ficam explícitas porque projetos novos do Supabase podem vir sem "Grant API access to new tables".
+-- O que cada linha pode ver ou mudar continua decidido pelas regras acima.
+grant usage on schema public to anon, authenticated;
+grant select on public.opcoes, public.sessoes to anon;
+grant select, insert, update, delete on public.perfis, public.opcoes, public.sessoes, public.presencas to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.chave_texto(text), public.meu_papel(), public.minha_area(),
+  public.eh_equipe(), public.pode_ler() to anon, authenticated;
+
 -- Visitantes não gravam direto em nenhuma tabela
 revoke insert, update, delete on public.perfis, public.opcoes, public.sessoes, public.presencas from anon;
 
