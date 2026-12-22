@@ -109,8 +109,8 @@ O repositório é público, e isso é seguro: **não há nenhuma senha ou chave 
 
 **Ajustes a fazer no Supabase** (uma vez, em *Authentication*)
 1. **Sign In / Providers → Email:** em *Minimum password length*, coloque **8**. Em *Password requirements*, escolha **Lowercase, uppercase letters and digits**. Salve.
-2. **Rate Limits:** em *Rate limit for sign ups and sign ins*, coloque **10** (tentativas a cada 5 minutos por endereço de internet). Salve.
-3. *(Recomendado)* **Attack Protection → Captcha:** com uma conta gratuita no Cloudflare Turnstile, isso impede que robôs fiquem testando senhas direto no servidor. Depois de criar a chave, preencha `TURNSTILE_SITE_KEY` em `assets/js/config.js`.
+2. **Rate Limits:** em *Rate limit for sign ups and sign ins*, coloque **10**. Salve. Isso limita cadastros, mas no teste ao vivo **não barrou 44 senhas erradas seguidas** no login.
+3. **Attack Protection → Captcha (necessário para barrar robôs no login):** com uma conta gratuita no Cloudflare Turnstile, o servidor só aceita a tentativa de login depois da verificação. Depois de criar a chave, preencha `TURNSTILE_SITE_KEY` em `assets/js/config.js`.
 
 **Por que bloquear o F12 não ajuda:** as ferramentas do navegador abrem por vários caminhos e não há como impedir isso. O que importa é que elas não mostram nada que a pessoa já não tenha permissão de ver: senhas nunca chegam ao site, e o banco só entrega a cada um o que o papel dele permite.
 
@@ -141,6 +141,6 @@ supabase/schema.sql            banco: tabelas, regras de acesso e carga inicial
 ## Limites conhecidos
 
 - Quem tem o link do formulário pode registrar um nome qualquer enquanto a chamada está aberta, como no Google Formulários. O limite de envios por rede atrasa robôs, mas não impede uma pessoa mal-intencionada. Por isso a chamada deve ficar aberta só durante o estudo, e a secretaria pode excluir registros indevidos.
-- O bloqueio das 3 tentativas vale para o aparelho. Contra robôs que tentam senhas direto no servidor, a proteção é o limite de tentativas do Supabase e, se ligado, o captcha.
+- O bloqueio das 3 tentativas vale para o aparelho. Contra robôs que tentam senhas direto no servidor, a proteção é o captcha (item 3 acima) junto com a senha forte. Sem o captcha, um robô consegue testar senhas direto no servidor.
 - O livro de chamada identifica a pessoa pelo nome escrito e pela congregação. Quem escreve o nome de formas diferentes ("Maria Silva" e "Maria da Silva") aparece em duas linhas. Use **Corrigir** para padronizar.
 - O formulário precisa de internet para carregar as fontes e a biblioteca do Supabase.
