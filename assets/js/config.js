@@ -6,8 +6,8 @@
 window.Chamada = window.Chamada || {};
 
 Chamada.CONFIG = {
-  SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: "",
+  SUPABASE_URL: "https://ufhkudvdovpndojxdtxz.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_h0KSnNJmTD0NoNeX432hmg_x-_esvLI",
 
   // Nome que aparece no topo das páginas
   NOME_ESTUDO: "Estudo para Professores",
