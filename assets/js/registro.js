@@ -11,6 +11,7 @@
   let escolha = { area: null, congregacao: null, funcao: null, classe: null, funcao_ecl: null, nome: "" };
 
   if (D.modo === "demo") document.getElementById("faixa-demo").hidden = false;
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-recarregar]")) location.reload(); });
 
   function avisar(texto, erro) {
     const caixa = document.getElementById("avisos");
@@ -50,7 +51,7 @@
       <section class="vazio-registro">
         <h2>Nenhuma chamada aberta agora</h2>
         <p>A chamada é aberta pela secretaria no dia do estudo. Se o estudo já começou, peça para a secretaria abrir a chamada e atualize esta página.</p>
-        <p><button class="btn" type="button" onclick="location.reload()">Atualizar página</button></p>
+        <p><button class="btn" type="button" data-recarregar>Atualizar página</button></p>
       </section>` + rodape();
   }
 
@@ -90,6 +91,7 @@
           <label class="campo">
             <span>Nome completo</span>
             <input class="entrada" id="nome" name="nome" autocomplete="name" maxlength="120" value="${U.esc(escolha.nome)}" placeholder="Como está no seu cadastro da igreja">
+            <small>Só letras, sem números ou símbolos.</small>
           </label>
           <label class="linha-lembrar"><input type="checkbox" id="lembrar" ${lembrar ? "checked" : ""}> Lembrar meus dados neste aparelho</label>
           <div id="erro-envio" class="erro-envio" role="alert" hidden></div>
@@ -165,7 +167,7 @@
     else if (!escolha.funcao) falta = "Escolha a função na EBD.";
     else if (!podeMostrarEcl()) falta = "Escolha a classe em que leciona.";
     else if (!escolha.funcao_ecl) falta = "Escolha a função eclesiástica.";
-    else if (escolha.nome.split(" ").length < 2) falta = "Escreva o nome e o sobrenome.";
+    else falta = U.problemaNoNome(escolha.nome);
     if (falta) {
       erro.textContent = falta; erro.hidden = false;
       if (/nome/.test(falta)) document.getElementById("nome").focus();
@@ -185,6 +187,11 @@
     try {
       const r = await D.registrar(escolha);
       if (r.status === "sem_sessao") { sessao = null; telaFechada(); avisar("A chamada foi encerrada antes do envio.", true); return; }
+      if (r.status === "aguarde") {
+        erro.textContent = "Muitos registros seguidos vindos desta mesma rede. Aguarde um minuto e toque em “Registrar presença” de novo.";
+        erro.hidden = false; botao.disabled = false; botao.textContent = "Registrar presença";
+        return;
+      }
       telaResultado(r);
     } catch (err) {
       erro.textContent = Chamada.traduzirErro(err);
@@ -246,7 +253,7 @@
       } catch (e) { /* sem dados salvos */ }
       telaFormulario();
     } catch (err) {
-      app.innerHTML = cabecalho(false) + `<section class="vazio-registro"><h2>Não foi possível abrir a chamada</h2><p>${U.esc(Chamada.traduzirErro(err))}</p><p><button class="btn" onclick="location.reload()">Tentar de novo</button></p></section>`;
+      app.innerHTML = cabecalho(false) + `<section class="vazio-registro"><h2>Não foi possível abrir a chamada</h2><p>${U.esc(Chamada.traduzirErro(err))}</p><p><button class="btn" data-recarregar>Tentar de novo</button></p></section>`;
     }
   }
 

@@ -68,7 +68,7 @@ create index if not exists presencas_area on public.presencas (area);
 
 -- Texto sem acento, minúsculo, só letras e números (mesma regra do site)
 create or replace function public.chave_texto(t text)
-returns text language sql immutable as $$
+returns text language sql immutable set search_path = public as $$
   select trim(regexp_replace(
     translate(lower(coalesce(t, '')), 'áàâãäéèêëíìîïóòôõöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'),
     '[^a-z0-9]+', ' ', 'g'))
@@ -76,7 +76,7 @@ $$;
 
 -- Arruma o nome e calcula a chave que impede registro repetido
 create or replace function public.presencas_preparar()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = public as $$
 begin
   new.nome := regexp_replace(trim(new.nome), '\s+', ' ', 'g');
   new.nome_chave := public.chave_texto(new.nome);
@@ -99,12 +99,12 @@ returns smallint language sql stable security definer set search_path = public a
 $$;
 
 create or replace function public.eh_equipe()
-returns boolean language sql stable as $$
+returns boolean language sql stable set search_path = public as $$
   select coalesce(public.meu_papel() in ('secretaria', 'admin'), false)
 $$;
 
 create or replace function public.pode_ler()
-returns boolean language sql stable as $$
+returns boolean language sql stable set search_path = public as $$
   select coalesce(public.meu_papel() in ('leitor', 'secretaria', 'admin'), false)
 $$;
 
@@ -113,7 +113,7 @@ create or replace function public.novo_usuario()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   insert into public.perfis (id, email, nome)
-  values (new.id, new.email, coalesce(nullif(new.raw_user_meta_data ->> 'nome', ''), split_part(new.email, '@', 1)))
+  values (new.id, new.email, left(coalesce(nullif(trim(new.raw_user_meta_data ->> 'nome'), ''), split_part(new.email, '@', 1)), 80))
   on conflict (id) do nothing;
   return new;
 end $$;
@@ -121,6 +121,16 @@ end $$;
 drop trigger if exists ao_criar_usuario on auth.users;
 create trigger ao_criar_usuario after insert on auth.users
   for each row execute function public.novo_usuario();
+
+-- Controle de envios do formulário público (limite por local de acesso).
+-- Guarda só um código embaralhado do endereço de internet, por 10 minutos.
+create table if not exists public.limite_envios (
+  chave  text not null,
+  em     timestamptz not null default now()
+);
+create index if not exists limite_envios_chave on public.limite_envios (chave, em);
+alter table public.limite_envios enable row level security;
+revoke all on public.limite_envios from anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- Registro público de presença
@@ -139,14 +149,29 @@ declare
   v_pede   boolean;
   v_id     uuid;
   v_quando timestamptz;
+  v_cab    json := nullif(current_setting('request.headers', true), '')::json;
+  v_origem text;
 begin
   select * into s from public.sessoes where status = 'aberta' limit 1;
   if not found then
     return json_build_object('status', 'sem_sessao');
   end if;
 
-  if length(v_nome) < 3 or length(v_nome) > 120 then
-    raise exception 'Informe o nome completo.';
+  -- no máximo 30 envios por minuto vindos do mesmo endereço de internet
+  -- (uma igreja inteira no mesmo Wi-Fi cabe; um robô disparando registros, não)
+  v_origem := coalesce(v_cab ->> 'cf-connecting-ip', split_part(v_cab ->> 'x-forwarded-for', ',', 1), v_cab ->> 'x-real-ip', 'desconhecido');
+  v_origem := md5(trim(v_origem) || s.id::text);
+  delete from public.limite_envios where em < now() - interval '10 minutes';
+  if (select count(*) from public.limite_envios where chave = v_origem and em > now() - interval '1 minute') >= 30 then
+    return json_build_object('status', 'aguarde');
+  end if;
+  insert into public.limite_envios (chave) values (v_origem);
+
+  if length(v_nome) < 5 or length(v_nome) > 120 or position(' ' in v_nome) = 0 then
+    raise exception 'Escreva o nome e o sobrenome.';
+  end if;
+  if v_nome !~ '^[A-Za-zÀ-ÖØ-öø-ÿ'' .-]+$' then
+    raise exception 'Use só letras no nome, sem números ou símbolos.';
   end if;
   if not exists (select 1 from public.opcoes where grupo = 'congregacao' and ativo and area = p_area and valor = p_congregacao) then
     raise exception 'Escolha uma congregação da área informada.';
@@ -178,6 +203,22 @@ end $$;
 
 revoke all on function public.registrar_presenca(integer, text, text, text, text, text) from public;
 grant execute on function public.registrar_presenca(integer, text, text, text, text, text) to anon, authenticated;
+
+-- Remover um acesso (recusar pedido ou tirar alguém). Só administradores.
+create or replace function public.excluir_usuario(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if public.meu_papel() is distinct from 'admin' then
+    raise exception 'Seu acesso não permite esta ação.';
+  end if;
+  if p_id = auth.uid() then
+    raise exception 'Você não pode remover o seu próprio acesso.';
+  end if;
+  delete from auth.users where id = p_id;
+end $$;
+
+revoke all on function public.excluir_usuario(uuid) from public;
+grant execute on function public.excluir_usuario(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- Regras de acesso (Row Level Security)
@@ -236,7 +277,9 @@ create policy presencas_excluir on public.presencas for delete to authenticated 
 -- Ficam explícitas porque projetos novos do Supabase podem vir sem "Grant API access to new tables".
 -- O que cada linha pode ver ou mudar continua decidido pelas regras acima.
 grant usage on schema public to anon, authenticated;
-grant select on public.opcoes, public.sessoes to anon;
+grant select on public.opcoes to anon;
+revoke select on public.sessoes from anon;
+grant select (id, titulo, data, local, status) on public.sessoes to anon;
 grant select, insert, update, delete on public.perfis, public.opcoes, public.sessoes, public.presencas to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on function public.chave_texto(text), public.meu_papel(), public.minha_area(),

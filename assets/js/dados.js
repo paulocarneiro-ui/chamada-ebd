@@ -14,7 +14,10 @@ window.Chamada = window.Chamada || {};
     if (/Invalid login credentials/i.test(m)) return "E-mail ou senha incorretos.";
     if (/Email not confirmed/i.test(m)) return "Confirme seu e-mail pelo link que enviamos antes de entrar.";
     if (/User already registered/i.test(m)) return "Já existe um acesso com este e-mail. Use “Esqueci minha senha” se precisar.";
-    if (/Password should be at least/i.test(m)) return "A senha precisa ter pelo menos 6 caracteres.";
+    if (/Password should|weak_password|weak password/i.test(m)) return "Senha fraca: use pelo menos 8 caracteres, com letra minúscula, letra maiúscula e número.";
+    if (/captcha/i.test(m)) return "Confirme a verificação de segurança e tente de novo.";
+    if (/banned/i.test(m)) return "Este acesso está bloqueado no momento. Fale com a administração.";
+    if (/rate limit|too many|over_request|429/i.test(m)) return "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.";
     if (/sessoes_uma_aberta/i.test(m)) return "Já existe outra chamada aberta. Encerre-a antes de abrir esta.";
     if (/duplicate key|23505/i.test(m)) return "Este registro já existe.";
     if (/row-level security|permission denied|42501/i.test(m)) return "Seu acesso não permite esta ação.";
@@ -24,7 +27,12 @@ window.Chamada = window.Chamada || {};
 
   /* ───────────────────────── Supabase ───────────────────────── */
   function criarSupabase() {
-    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+    // A sessão fica no sessionStorage: fechar a aba ou o navegador encerra o login.
+    // Assim ninguém encontra um login esquecido num computador compartilhado.
+    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+      auth: { storage: window.sessionStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    });
+    const comCaptcha = (captcha, extra) => (captcha ? { ...(extra || {}), captchaToken: captcha } : extra);
     const ok = (r) => { if (r.error) throw new Error(traduzir(r.error)); return r.data; };
 
     async function todasAsLinhas(montar) {
@@ -64,20 +72,20 @@ window.Chamada = window.Chamada || {};
         const perfil = ok(await sb.from("perfis").select("*").eq("id", user.id).maybeSingle());
         return { user, perfil: perfil || { id: user.id, email: user.email, papel: "pendente" } };
       },
-      async entrar(email, senha) {
-        ok(await sb.auth.signInWithPassword({ email, password: senha }));
+      async entrar(email, senha, captcha) {
+        ok(await sb.auth.signInWithPassword({ email, password: senha, options: comCaptcha(captcha) }));
         return this.usuarioAtual();
       },
       async sair() { await sb.auth.signOut(); },
-      async pedirAcesso(nome, email, senha) {
+      async pedirAcesso(nome, email, senha, captcha) {
         const r = ok(await sb.auth.signUp({
           email, password: senha,
-          options: { data: { nome }, emailRedirectTo: location.href.split("#")[0] }
+          options: comCaptcha(captcha, { data: { nome }, emailRedirectTo: location.href.split("#")[0] })
         }));
         return { precisaConfirmar: !r.session };
       },
-      async recuperarSenha(email) {
-        ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split("#")[0] }));
+      async recuperarSenha(email, captcha) {
+        ok(await sb.auth.resetPasswordForEmail(email, comCaptcha(captcha, { redirectTo: location.href.split("#")[0] })));
       },
       async definirSenha(nova) { ok(await sb.auth.updateUser({ password: nova })); },
       aoMudarAuth(cb) { sb.auth.onAuthStateChange((evento) => cb(evento)); },
@@ -133,7 +141,8 @@ window.Chamada = window.Chamada || {};
       async perfis() { return ok(await sb.from("perfis").select("*").order("criado_em")); },
       async salvarPerfil(p) {
         return ok(await sb.from("perfis").update({ papel: p.papel, area: p.area || null, nome: p.nome }).eq("id", p.id).select().single());
-      }
+      },
+      async excluirUsuario(id) { ok(await sb.rpc("excluir_usuario", { p_id: id })); }
     };
   }
 
@@ -319,6 +328,10 @@ window.Chamada = window.Chamada || {};
         const x = db.perfis.find((y) => y.id === p.id);
         Object.assign(x, { papel: p.papel, area: p.area || null, nome: p.nome });
         gravar(); return espera(x);
+      },
+      async excluirUsuario(id) {
+        if (id === "demo-admin") throw new Error("Você não pode remover o seu próprio acesso.");
+        db.perfis = db.perfis.filter((x) => x.id !== id); gravar();
       }
     };
   }

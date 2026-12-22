@@ -30,6 +30,74 @@
   ];
   const GRUPOS = { funcao: "Funções na EBD", classe: "Classes", funcao_ecl: "Funções eclesiásticas" };
 
+  /* Segurança do login */
+  const CHAVE_FALHAS = "chamada-ebd-tentativas";
+  const MAX_TENTATIVAS = 3;
+  const BLOQUEIO_MIN = 15;
+  const INATIVIDADE_MIN = 30;
+
+  function lerFalhas() {
+    try { return JSON.parse(localStorage.getItem(CHAVE_FALHAS)) || { n: 0, ate: 0 }; } catch (e) { return { n: 0, ate: 0 }; }
+  }
+  function bloqueadoAte() { const f = lerFalhas(); return f.ate > Date.now() ? f.ate : 0; }
+  function registrarFalha() {
+    const f = lerFalhas();
+    f.n = (f.ate && f.ate <= Date.now() ? 0 : f.n) + 1;
+    if (f.n >= MAX_TENTATIVAS) { f.ate = Date.now() + BLOQUEIO_MIN * 60000; f.n = 0; } else f.ate = 0;
+    localStorage.setItem(CHAVE_FALHAS, JSON.stringify(f));
+    return f;
+  }
+  function limparFalhas() { localStorage.removeItem(CHAVE_FALHAS); }
+
+  /* Verificação contra robôs (Cloudflare Turnstile), só se configurada */
+  let captchaToken = null, captchaWidget = null;
+  function montarCaptcha(lugar) {
+    captchaToken = null; captchaWidget = null;
+    if (!cfg.TURNSTILE_SITE_KEY || !lugar) return;
+    const desenhar = () => {
+      captchaWidget = window.turnstile.render(lugar, {
+        sitekey: cfg.TURNSTILE_SITE_KEY, language: "pt-br",
+        callback: (t) => { captchaToken = t; },
+        "expired-callback": () => { captchaToken = null; },
+        "error-callback": () => { captchaToken = null; }
+      });
+    };
+    if (window.turnstile) return desenhar();
+    window.aoCarregarTurnstile = desenhar;
+    if (!document.getElementById("script-turnstile")) {
+      const sc = document.createElement("script");
+      sc.id = "script-turnstile";
+      sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=aoCarregarTurnstile";
+      sc.async = true;
+      document.head.appendChild(sc);
+    }
+  }
+  function renovarCaptcha() {
+    captchaToken = null;
+    if (window.turnstile && captchaWidget !== null) window.turnstile.reset(captchaWidget);
+  }
+
+  /* Saída automática depois de um tempo sem uso */
+  let ultimoUso = Date.now(), vigia = null, vigiaLigada = false;
+  function vigiarInatividade() {
+    if (!vigiaLigada) {
+      const marcar = () => { ultimoUso = Date.now(); };
+      ["mousemove", "keydown", "click", "touchstart", "scroll"].forEach((ev) => document.addEventListener(ev, marcar, { passive: true }));
+      vigiaLigada = true;
+    }
+    ultimoUso = Date.now();
+    clearInterval(vigia);
+    vigia = setInterval(() => {
+      if (eu && Date.now() - ultimoUso > INATIVIDADE_MIN * 60000) sair(`Por segurança, o login foi encerrado depois de ${INATIVIDADE_MIN} minutos sem uso.`);
+    }, 20000);
+  }
+
+  /* Botões sem código embutido no HTML (exigência da política de segurança da página) */
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-recarregar]")) location.reload();
+    if (e.target.closest("[data-imprimir]")) window.print();
+  });
+
   let eu = null;
   const st = {
     aba: "sessao",
@@ -147,10 +215,12 @@
               "Enviaremos um link para você criar uma senha nova."}</p>
           ${mensagem ? `<p class="resumo-importacao" role="status" style="margin-bottom:16px">${esc(mensagem)}</p>` : ""}
           ${demo && modo === "entrar" ? `<p class="resumo-importacao alerta" style="margin-bottom:16px">Modo demonstração: entre com qualquer e-mail e senha.</p>` : ""}
+          <p class="resumo-importacao alerta" id="aviso-bloqueio" role="alert" style="margin-bottom:16px" hidden></p>
           <form id="f-login" novalidate>
             ${modo === "pedir" ? `<label class="campo"><span>Seu nome</span><input class="entrada" name="nome" autocomplete="name" required></label>` : ""}
             <label class="campo"><span>E-mail</span><input class="entrada" type="email" name="email" autocomplete="email" required ${demo ? 'value="secretaria@exemplo.org"' : ""}></label>
-            ${modo !== "recuperar" ? `<label class="campo"><span>Senha</span><input class="entrada" type="password" name="senha" autocomplete="${modo === "pedir" ? "new-password" : "current-password"}" required ${demo ? 'value="demonstracao"' : ""}>${modo === "pedir" ? "<small>Pelo menos 6 caracteres.</small>" : ""}</label>` : ""}
+            ${modo !== "recuperar" ? `<label class="campo"><span>Senha</span><input class="entrada" type="password" name="senha" autocomplete="${modo === "pedir" ? "new-password" : "current-password"}" required ${demo ? 'value="demonstracao"' : ""}>${modo === "pedir" ? "<small>Pelo menos 8 caracteres, com letra minúscula, letra maiúscula e número.</small>" : ""}</label>` : ""}
+            ${cfg.TURNSTILE_SITE_KEY && !demo ? `<div class="captcha" id="captcha"></div>` : ""}
             <p class="erro-campo" id="erro-login" role="alert" hidden></p>
             <button class="btn btn-principal" type="submit">${modo === "entrar" ? "Entrar" : modo === "pedir" ? "Pedir acesso" : "Enviar link"}</button>
             <div class="acoes-login">
@@ -163,31 +233,64 @@
       </main>`;
     raiz.querySelectorAll("[data-modo]").forEach((b) => b.addEventListener("click", () => telaLogin(b.dataset.modo)));
     const form = document.getElementById("f-login");
-    form.querySelector("input").focus();
+    montarCaptcha(document.getElementById("captcha"));
+
+    // 3 senhas erradas bloqueiam o login neste aparelho por 15 minutos
+    const avisoBloqueio = document.getElementById("aviso-bloqueio");
+    const conferirBloqueio = () => {
+      const ate = modo === "entrar" ? bloqueadoAte() : 0;
+      form.querySelectorAll("input, button[type=submit]").forEach((el) => { el.disabled = !!ate; });
+      avisoBloqueio.hidden = !ate;
+      if (ate) {
+        const min = Math.max(1, Math.ceil((ate - Date.now()) / 60000));
+        avisoBloqueio.textContent = `Login bloqueado neste aparelho depois de ${MAX_TENTATIVAS} tentativas com senha errada. Tente de novo em ${min} ${min === 1 ? "minuto" : "minutos"}.`;
+        setTimeout(() => { if (document.getElementById("f-login") === form) conferirBloqueio(); }, 15000);
+      }
+      return !!ate;
+    };
+    if (!conferirBloqueio()) form.querySelector("input").focus();
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const erro = document.getElementById("erro-login");
       const botao = form.querySelector("[type=submit]");
       const v = Object.fromEntries(new FormData(form));
       erro.hidden = true;
+      if (conferirBloqueio()) return;
       if (!v.email || (modo !== "recuperar" && !v.senha) || (modo === "pedir" && !v.nome)) {
         erro.textContent = "Preencha todos os campos."; erro.hidden = false; return;
+      }
+      if (modo === "pedir" && D.modo !== "demo") {
+        const fraca = U.problemaNaSenha(v.senha);
+        if (fraca) { erro.textContent = fraca; erro.hidden = false; return; }
+      }
+      if (cfg.TURNSTILE_SITE_KEY && D.modo !== "demo" && !captchaToken) {
+        erro.textContent = "Confirme a verificação de segurança antes de continuar."; erro.hidden = false; return;
       }
       botao.disabled = true;
       try {
         if (modo === "entrar") {
-          eu = await D.entrar(v.email.trim(), v.senha);
+          eu = await D.entrar(v.email.trim(), v.senha, captchaToken);
+          limparFalhas();
           iniciarPainel();
         } else if (modo === "pedir") {
-          const r = await D.pedirAcesso(v.nome.trim(), v.email.trim(), v.senha);
+          const r = await D.pedirAcesso(v.nome.trim(), v.email.trim(), v.senha, captchaToken);
           if (r.precisaConfirmar) telaLogin("entrar", "Pedido enviado. Confirme seu e-mail pelo link que mandamos e aguarde a liberação.");
           else { eu = await D.usuarioAtual(); iniciarPainel(); }
         } else {
-          await D.recuperarSenha(v.email.trim());
+          await D.recuperarSenha(v.email.trim(), captchaToken);
           telaLogin("entrar", "Se o e-mail estiver cadastrado, o link para criar a senha nova chega em alguns minutos.");
         }
       } catch (err) {
-        erro.textContent = Chamada.traduzirErro(err); erro.hidden = false; botao.disabled = false;
+        const msg = Chamada.traduzirErro(err);
+        renovarCaptcha();
+        botao.disabled = false;
+        if (modo === "entrar" && /incorretos/.test(msg)) {
+          const f = registrarFalha();
+          if (conferirBloqueio()) { erro.hidden = true; return; }
+          const restam = MAX_TENTATIVAS - f.n;
+          erro.textContent = `${msg} ${restam === 1 ? "Resta 1 tentativa" : `Restam ${restam} tentativas`} antes do bloqueio de ${BLOQUEIO_MIN} minutos.`;
+        } else erro.textContent = msg;
+        erro.hidden = false;
       }
     });
   }
@@ -206,24 +309,28 @@
         </section>
       </main>`;
     document.getElementById("recarregar").onclick = async () => { eu = await D.usuarioAtual(); iniciarPainel(); };
-    document.getElementById("sair").onclick = sair;
+    document.getElementById("sair").onclick = () => sair();
   }
 
-  async function sair() {
-    await D.sair();
+  async function sair(mensagem) {
+    clearInterval(vigia);
+    document.querySelectorAll("dialog").forEach((d) => d.remove());
+    try { await D.sair(); } catch (e) { /* já estava fora */ }
     eu = null;
     st.todas = null;
-    telaLogin("entrar");
+    st.pres = [];
+    telaLogin("entrar", typeof mensagem === "string" ? mensagem : undefined);
   }
 
   function janelaNovaSenha() {
     abrirJanela(`
       <h2>Criar senha nova</h2>
-      <label class="campo"><span>Senha nova</span><input class="entrada" type="password" name="senha" autocomplete="new-password" required><small>Pelo menos 6 caracteres.</small></label>
+      <label class="campo"><span>Senha nova</span><input class="entrada" type="password" name="senha" autocomplete="new-password" required><small>Pelo menos 8 caracteres, com letra minúscula, letra maiúscula e número.</small></label>
       <div class="rodape-janela"><button class="btn btn-principal" type="submit">Salvar senha</button></div>`,
       async (f) => {
         const senha = f.senha.value;
-        if (senha.length < 6) throw new Error("A senha precisa ter pelo menos 6 caracteres.");
+        const fraca = U.problemaNaSenha(senha);
+        if (fraca) throw new Error(fraca);
         await D.definirSenha(senha);
         avisar("Senha salva.");
       });
@@ -239,7 +346,7 @@
       st.sessoes = sessoes;
       st.opcoes = opcoes;
     } catch (err) {
-      raiz.innerHTML = `<main class="tela-login"><section class="cartao-login"><h2>Não foi possível carregar</h2><p>${esc(Chamada.traduzirErro(err))}</p><div class="acoes-login"><button class="btn" onclick="location.reload()">Tentar de novo</button></div></section></main>`;
+      raiz.innerHTML = `<main class="tela-login"><section class="cartao-login"><h2>Não foi possível carregar</h2><p>${esc(Chamada.traduzirErro(err))}</p><div class="acoes-login"><button class="btn" data-recarregar>Tentar de novo</button></div></section></main>`;
       return;
     }
     const aberta = st.sessoes.find((s) => s.status === "aberta");
@@ -264,7 +371,8 @@
         ${abas.map((a) => `<button role="tab" type="button" data-aba="${a.id}" aria-selected="${a.id === st.aba}">${a.nome}</button>`).join("")}
       </nav>
       <main class="conteudo" id="conteudo" role="tabpanel"></main>`;
-    document.getElementById("sair").onclick = sair;
+    document.getElementById("sair").onclick = () => sair();
+    vigiarInatividade();
     raiz.querySelectorAll("[data-aba]").forEach((b) => b.addEventListener("click", () => irPara(b.dataset.aba)));
     irPara(st.aba);
   }
@@ -288,7 +396,7 @@
       else if (st.aba === "cadastros") abaCadastros(c);
       else if (st.aba === "usuarios") await abaUsuarios(c);
     } catch (err) {
-      c.innerHTML = `<div class="painel"><h3>Não foi possível carregar esta parte</h3><p class="sub">${esc(Chamada.traduzirErro(err))}</p><button class="btn" type="button" onclick="location.reload()">Recarregar</button></div>`;
+      c.innerHTML = `<div class="painel"><h3>Não foi possível carregar esta parte</h3><p class="sub">${esc(Chamada.traduzirErro(err))}</p><button class="btn" type="button" data-recarregar>Recarregar</button></div>`;
     }
   }
 
@@ -513,8 +621,11 @@
       <div class="rodape-janela"><button class="btn" type="button" data-fechar>Fechar</button><button class="btn btn-principal" type="submit">${icone("imprimir")} Imprimir</button></div>`,
       async () => {
         const w = window.open("", "_blank");
-        w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>QR Code</title></head><body style="font-family:sans-serif;text-align:center;padding:40px"><h1>${esc(s.titulo)}</h1><p style="font-size:22px">${U.dataCurta(s.data)} · Registre sua presença</p><div style="width:420px;margin:30px auto">${svg}</div><p>${esc(urlFormulario())}</p><script>onload=()=>print()<\/script></body></html>`);
+        if (!w) throw new Error("O navegador bloqueou a janela de impressão. Permita janelas para este site e tente de novo.");
+        w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>QR Code</title></head><body style="font-family:sans-serif;text-align:center;padding:40px"><h1>${esc(s.titulo)}</h1><p style="font-size:22px">${U.dataCurta(s.data)} · Registre sua presença</p><div style="width:420px;margin:30px auto">${svg}</div><p>${esc(urlFormulario())}</p></body></html>`);
         w.document.close();
+        w.focus();
+        setTimeout(() => w.print(), 300);
       });
   }
 
@@ -707,7 +818,7 @@
         <div class="acoes">
           <button class="btn" type="button" id="l-atualizar">${icone("atualizar")} Atualizar</button>
           <button class="btn" type="button" id="l-exportar">${icone("baixar")} Exportar CSV</button>
-          <button class="btn" type="button" onclick="print()">${icone("imprimir")} Imprimir</button>
+          <button class="btn" type="button" data-imprimir>${icone("imprimir")} Imprimir</button>
         </div>
       </div>
       <h1 class="cab-imprimir">Livro de chamada · ${esc(cfg.NOME_ESTUDO)}${lim ? " · Área " + U.area2(lim) : ""}</h1>
@@ -807,7 +918,7 @@
     c.innerHTML = `
       <div class="cab-secao">
         <div><h2>Comparativo entre estudos</h2><p class="sub">Presenças de todos os estudos com chamada${lim ? ", só da Área " + U.area2(lim) : ""}.</p></div>
-        <div class="acoes"><button class="btn" type="button" id="c-exportar">${icone("baixar")} Exportar CSV</button><button class="btn" type="button" onclick="print()">${icone("imprimir")} Imprimir</button></div>
+        <div class="acoes"><button class="btn" type="button" id="c-exportar">${icone("baixar")} Exportar CSV</button><button class="btn" type="button" data-imprimir>${icone("imprimir")} Imprimir</button></div>
       </div>
       ${colunas.length ? `
       <section class="painel">
@@ -1007,7 +1118,7 @@
             <td><span class="selo ${p.papel}">${PAPEIS[p.papel] || p.papel}</span></td>
             <td class="num">${p.papel === "leitor" ? (p.area ? U.area2(p.area) : "Todas") : p.papel === "pendente" ? "" : "Todas"}</td>
             <td class="num ocultar-p">${p.criado_em ? U.dataCurta(p.criado_em) : ""}</td>
-            <td class="acoes-linha">${p.id === eu.perfil.id ? "" : `<button class="btn ${p.papel === "pendente" ? "btn-principal" : "btn-texto"} btn-p" data-editar="${p.id}">${p.papel === "pendente" ? "Liberar" : "Alterar"}</button>`}</td>
+            <td class="acoes-linha">${p.id === eu.perfil.id ? "" : `<button class="btn ${p.papel === "pendente" ? "btn-principal" : "btn-texto"} btn-p" data-editar="${p.id}">${p.papel === "pendente" ? "Liberar" : "Alterar"}</button><button class="btn btn-texto btn-p btn-perigo" data-remover="${p.id}">${p.papel === "pendente" ? "Recusar" : "Remover"}</button>`}</td>
           </tr>`).join("")}</tbody>
       </table></div></section>
       <section class="painel">
@@ -1016,7 +1127,18 @@
       </section>`;
 
     document.getElementById("copiar-painel").onclick = async () => { await navigator.clipboard.writeText(location.href.split("#")[0]); avisar("Link do painel copiado."); };
-    c.querySelector("tbody").addEventListener("click", (e) => {
+    c.querySelector("tbody").addEventListener("click", async (e) => {
+      const rm = e.target.closest("[data-remover]");
+      if (rm) {
+        const alvo = perfis.find((x) => x.id === rm.dataset.remover);
+        const quem = alvo.nome || alvo.email;
+        if (!confirm(alvo.papel === "pendente"
+          ? `Recusar o pedido de acesso de ${quem}? A conta é apagada.`
+          : `Remover o acesso de ${quem}? A conta é apagada e a pessoa não entra mais no painel.`)) return;
+        try { await D.excluirUsuario(alvo.id); avisar(alvo.papel === "pendente" ? "Pedido recusado." : "Acesso removido."); desenhar(); }
+        catch (err) { avisar(Chamada.traduzirErro(err), true); }
+        return;
+      }
       const b = e.target.closest("[data-editar]");
       if (!b) return;
       const p = perfis.find((x) => x.id === b.dataset.editar);

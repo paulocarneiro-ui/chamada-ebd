@@ -87,7 +87,34 @@ O formulário impede o registro repetido da mesma pessoa, na mesma congregação
 
 As regras são aplicadas **pelo próprio banco** (Row Level Security). Mesmo que alguém altere o código do site, não consegue ler ou mudar o que o papel dele não permite. Visitantes sem login só conseguem ver a sessão aberta, ver as opções do formulário e registrar presença, e esse registro passa por uma função do banco que confere tudo.
 
-## 7. Trazer o histórico do Google Formulários
+## 7. Segurança
+
+O repositório é público, e isso é seguro: **não há nenhuma senha ou chave secreta no código**. A chave que aparece em `config.js` é a chave *pública* do Supabase, feita para ficar no site. Quem decide o que cada pessoa pode ver ou mudar é o próprio banco.
+
+**O que o sistema já faz**
+- **Regras no banco** para cada papel: visitante, pendente, leitura, secretaria e administração. Valem mesmo para quem tenta falar direto com o banco, sem usar o site.
+- **3 senhas erradas bloqueiam o login no aparelho por 15 minutos.**
+- **Senha forte** para novos acessos: 8 caracteres ou mais, com letra minúscula, letra maiúscula e número.
+- **O login fica só na aba aberta:** fechar o navegador encerra a sessão. Depois de **30 minutos sem uso**, o painel sai sozinho.
+- **Formulário público:**
+  - o nome aceita só letras, o que impede código malicioso e fórmulas de Excel;
+  - cada rede de internet pode enviar no máximo 30 registros por minuto;
+  - só funciona com a chamada aberta.
+- **Arquivos CSV exportados** neutralizam fórmulas, para o Excel não executar nada escondido.
+- **Proteções da página:**
+  - regra de segurança (CSP) que só permite código e conexões dos endereços autorizados;
+  - bibliotecas externas travadas por "impressão digital" (SRI);
+  - o site se recusa a abrir dentro de páginas de terceiros.
+- **Remover acesso:** na aba **Usuários**, o administrador pode recusar pedidos e remover contas.
+
+**Ajustes a fazer no Supabase** (uma vez, em *Authentication*)
+1. **Sign In / Providers → Email:** em *Minimum password length*, coloque **8**. Em *Password requirements*, escolha **Lowercase, uppercase letters and digits**. Salve.
+2. **Rate Limits:** em *Rate limit for sign ups and sign ins*, coloque **10** (tentativas a cada 5 minutos por endereço de internet). Salve.
+3. *(Recomendado)* **Attack Protection → Captcha:** com uma conta gratuita no Cloudflare Turnstile, isso impede que robôs fiquem testando senhas direto no servidor. Depois de criar a chave, preencha `TURNSTILE_SITE_KEY` em `assets/js/config.js`.
+
+**Por que bloquear o F12 não ajuda:** as ferramentas do navegador abrem por vários caminhos e não há como impedir isso. O que importa é que elas não mostram nada que a pessoa já não tenha permissão de ver: senhas nunca chegam ao site, e o banco só entrega a cada um o que o papel dele permite.
+
+## 8. Trazer o histórico do Google Formulários
 
 1. No Google Formulários, abra **Respostas → Ver no Planilhas**. Na planilha, use **Arquivo → Fazer download → Valores separados por vírgula (.csv)**.
 2. No painel, crie a sessão com a data do estudo antigo, abra-a na aba **Sessão** e clique em **Importar planilha**.
@@ -95,7 +122,7 @@ As regras são aplicadas **pelo próprio banco** (Row Level Security). Mesmo que
 
 A importação reconhece a coluna "Congregação" de cada área, ignora repetições e avisa sobre congregações que não estão nos cadastros.
 
-## 8. Arquivos
+## 9. Arquivos
 
 ```
 index.html                     formulário público de presença
@@ -113,6 +140,7 @@ supabase/schema.sql            banco: tabelas, regras de acesso e carga inicial
 
 ## Limites conhecidos
 
-- Quem tem o link do formulário pode registrar um nome qualquer enquanto a chamada está aberta, como no Google Formulários. Por isso a chamada deve ficar aberta só durante o estudo, e a secretaria pode excluir registros indevidos.
+- Quem tem o link do formulário pode registrar um nome qualquer enquanto a chamada está aberta, como no Google Formulários. O limite de envios por rede atrasa robôs, mas não impede uma pessoa mal-intencionada. Por isso a chamada deve ficar aberta só durante o estudo, e a secretaria pode excluir registros indevidos.
+- O bloqueio das 3 tentativas vale para o aparelho. Contra robôs que tentam senhas direto no servidor, a proteção é o limite de tentativas do Supabase e, se ligado, o captcha.
 - O livro de chamada identifica a pessoa pelo nome escrito e pela congregação. Quem escreve o nome de formas diferentes ("Maria Silva" e "Maria da Silva") aparece em duas linhas. Use **Corrigir** para padronizar.
 - O formulário precisa de internet para carregar as fontes e a biblioteca do Supabase.

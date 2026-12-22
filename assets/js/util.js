@@ -1,6 +1,12 @@
 /* Funções pequenas usadas pelas duas páginas. */
 window.Chamada = window.Chamada || {};
 
+/* O site não pode ser aberto dentro de outra página (golpe de "clique escondido"). */
+if (window.top !== window.self) {
+  document.documentElement.style.display = "none";
+  try { window.top.location = window.self.location.href; } catch (e) { /* bloqueado pelo navegador: a página fica em branco */ }
+}
+
 Chamada.util = (function () {
   const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -69,10 +75,28 @@ Chamada.util = (function () {
     return m;
   }
 
-  /* CSV que o Excel em português abre direto: separador ";" e BOM para os acentos */
+  /* Regras de nome do formulário (as mesmas do banco): letras, espaço, apóstrofo, ponto e hífen */
+  function problemaNoNome(nome) {
+    const n = limparNome(nome);
+    if (n.length < 5 || !n.includes(" ")) return "Escreva o nome e o sobrenome.";
+    if (n.length > 120) return "O nome pode ter no máximo 120 letras.";
+    if (!/^[A-Za-zÀ-ÖØ-öø-ÿ' .-]+$/.test(n)) return "Use só letras no nome, sem números ou símbolos.";
+    return null;
+  }
+
+  /* Senha forte: 8 caracteres ou mais, com letra minúscula, letra maiúscula e número */
+  function problemaNaSenha(senha) {
+    if (!senha || senha.length < 8) return "A senha precisa ter pelo menos 8 caracteres.";
+    if (!/[a-z]/.test(senha) || !/[A-Z]/.test(senha) || !/[0-9]/.test(senha)) return "A senha precisa ter letra minúscula, letra maiúscula e número.";
+    return null;
+  }
+
+  /* CSV que o Excel em português abre direto: separador ";" e BOM para os acentos.
+     Células que começam com = + - @ viram texto, para o Excel não executar fórmulas escondidas. */
   function baixarCSV(nomeArquivo, cabecalho, linhas) {
     const cel = (v) => {
-      const s = String(v == null ? "" : v);
+      let s = String(v == null ? "" : v);
+      if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
       return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const texto = [cabecalho, ...linhas].map((l) => l.map(cel).join(";")).join("\r\n");
@@ -112,5 +136,5 @@ Chamada.util = (function () {
     return linhas;
   }
 
-  return { esc, chave, limparNome, dataLocal, dataCurta, dataColuna, dataExtensa, horaDe, area2, hojeISO, contar, baixarCSV, lerCSV };
+  return { esc, chave, limparNome, problemaNoNome, problemaNaSenha, dataLocal, dataCurta, dataColuna, dataExtensa, horaDe, area2, hojeISO, contar, baixarCSV, lerCSV };
 })();
